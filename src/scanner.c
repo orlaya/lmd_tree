@@ -5,7 +5,7 @@ enum TokenType {
   FOLD_CLOSE,          // >>
   PRESERVE_DELIMITER,  // ||
   VARIABLE_DOLLAR,     // $
-  INTERPOLATION_DOLLAR, // $ in ${...}
+  STRING_CONTENT,      // between a value's outer quotes
   VARIABLE_QUALIFIER,  // namespace segment before dot (sv in $sv.FOO)
   VARIABLE_SEGMENT,    // final identifier segment (FOO in $sv.FOO, or BAR in $BAR)
   VARIABLE_DOT,        // . between segments
@@ -38,9 +38,11 @@ static bool is_segment_start(int32_t c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
+// A variable's names are only letters, digits and `_`, the same as
+// `is_variable_continue` in the parser's lexer.rs. Anything else ends it.
 static bool is_segment_char(int32_t c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-         (c >= '0' && c <= '9') || c == '_' || c == '@' || c == '-';
+         (c >= '0' && c <= '9') || c == '_';
 }
 
 static bool is_digit(int32_t c) {
@@ -68,6 +70,85 @@ static bool is_key_char(int32_t c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
          (c >= '0' && c <= '9') || c == '_' || c == '@' || c == '#' ||
          c == '/' || c == '.' || c == '-' || c == '*';
+}
+
+// Whether nothing else is on this line, other than a comment.
+// Only peeks, so mark_end has to be called before this.
+static bool is_rest_of_line_empty(TSLexer *lexer) {
+  while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+    lexer->advance(lexer, false);
+  }
+  if (lexer->lookahead == '/') {
+    lexer->advance(lexer, false);
+    return lexer->lookahead == '/';
+  }
+  return lexer->lookahead == '\n' || lexer->lookahead == '\r' ||
+         lexer->eof(lexer);
+}
+
+// Whether a value's text could end here: spaces, then the end of the
+// line, a `,`, a `]` or a comment. Only peeks, so mark_end has to be
+// called before this.
+static bool is_value_end(TSLexer *lexer) {
+  while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+    lexer->advance(lexer, false);
+  }
+  if (lexer->lookahead == '/') {
+    lexer->advance(lexer, false);
+    return lexer->lookahead == '/';
+  }
+  return lexer->lookahead == '\n' || lexer->lookahead == '\r' ||
+         lexer->lookahead == ',' || lexer->lookahead == ']' ||
+         lexer->eof(lexer);
+}
+
+// What's between a value's outer quotes, ending where
+// `quoted_string_end` in the parser's lexer.rs does: at the first quote
+// that could end the value, otherwise at the line's last quote. Without
+// any, it's the rest of the line, and the closing quote is missing.
+// Nothing is emitted for `""`, the grammar's two quotes are enough.
+static bool scan_string_content(TSLexer *lexer) {
+  bool has_content = false;
+  bool is_last_quote_after_content = false;
+  bool has_quote = false;
+  unsigned backslashes = 0;
+
+  while (lexer->lookahead != '\n' && lexer->lookahead != '\r' &&
+         !lexer->eof(lexer)) {
+    if (lexer->lookahead == '"' && backslashes % 2 == 0) {
+      lexer->mark_end(lexer);
+      has_quote = true;
+      is_last_quote_after_content = has_content;
+      lexer->advance(lexer, false);
+      if (is_value_end(lexer)) break;
+      has_content = true;
+      backslashes = 0;
+      continue;
+    }
+    backslashes = lexer->lookahead == '\\' ? backslashes + 1 : 0;
+    lexer->advance(lexer, false);
+    has_content = true;
+  }
+
+  if (has_quote) {
+    lexer->result_symbol = STRING_CONTENT;
+    return is_last_quote_after_content;
+  }
+  lexer->mark_end(lexer);
+  lexer->result_symbol = STRING_CONTENT;
+  return has_content;
+}
+
+// Whether what's from here is the rest of a version, and nothing else
+// in the value comes after it. `1.2.3 abc` is text, not a version.
+static bool is_rest_a_whole_version(TSLexer *lexer) {
+  while ((lexer->lookahead >= 'a' && lexer->lookahead <= 'z') ||
+         (lexer->lookahead >= 'A' && lexer->lookahead <= 'Z') ||
+         is_digit(lexer->lookahead) || lexer->lookahead == '_' ||
+         lexer->lookahead == '.' || lexer->lookahead == '-') {
+    lexer->advance(lexer, false);
+  }
+  return is_value_end(lexer);
 }
 
 // ── Emphasis state ──
@@ -254,46 +335,36 @@ bool tree_sitter_lmd_external_scanner_scan(
 
   if (valid_symbols[ERROR_SENTINEL]) return false;
 
+  if (valid_symbols[STRING_CONTENT]) {
+    return scan_string_content(lexer);
+  }
+
   // ── Variable internals: no whitespace skip (must be adjacent) ──
 
   if (valid_symbols[VARIABLE_DOT] && lexer->lookahead == '.') {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
-    if (is_segment_start(lexer->lookahead)) {
+    if (is_segment_char(lexer->lookahead)) {
       lexer->result_symbol = VARIABLE_DOT;
       return true;
     }
     return false;
   }
 
+  // The `$` only comes before a name that starts with a letter or `_`,
+  // so a name after a dot is the only one that can start with a digit.
   if ((valid_symbols[VARIABLE_SEGMENT] || valid_symbols[VARIABLE_QUALIFIER]) &&
-      is_segment_start(lexer->lookahead)) {
-    lexer->advance(lexer, false);
+      is_segment_char(lexer->lookahead)) {
     while (is_segment_char(lexer->lookahead)) {
       lexer->advance(lexer, false);
     }
     lexer->mark_end(lexer);
 
-    // Colon-separated parts (gist:check) — colon is part of segment
-    // only if followed by another identifier start
-    while (lexer->lookahead == ':') {
-      lexer->advance(lexer, false);
-      if (is_segment_start(lexer->lookahead)) {
-        lexer->advance(lexer, false);
-        while (is_segment_char(lexer->lookahead)) {
-          lexer->advance(lexer, false);
-        }
-        lexer->mark_end(lexer);
-      } else {
-        break;
-      }
-    }
-
-    // Peek ahead: if `.` + segment_start follows, this is a qualifier (namespace),
+    // Peek ahead: if `.` + a name follows, this is a qualifier (namespace),
     // not the final segment
     if (valid_symbols[VARIABLE_QUALIFIER] && lexer->lookahead == '.') {
       lexer->advance(lexer, false);
-      if (is_segment_start(lexer->lookahead)) {
+      if (is_segment_char(lexer->lookahead)) {
         lexer->result_symbol = VARIABLE_QUALIFIER;
         return true;
       }
@@ -586,7 +657,7 @@ bool tree_sitter_lmd_external_scanner_scan(
   if (valid_symbols[VERSION_PREFIX] && (lexer->lookahead == '^' || lexer->lookahead == '~')) {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
-    if (is_digit(lexer->lookahead)) {
+    if (is_digit(lexer->lookahead) && is_rest_a_whole_version(lexer)) {
       lexer->result_symbol = VERSION_PREFIX;
       return true;
     }
@@ -607,11 +678,13 @@ bool tree_sitter_lmd_external_scanner_scan(
         if (is_digit(lexer->lookahead)) {
           while (is_digit(lexer->lookahead) || lexer->lookahead == '_') lexer->advance(lexer, false);
           if (lexer->lookahead == '.') {
-            // Two dots confirmed — this is a version
-            if (valid_symbols[VERSION_DIGITS]) {
+            // Two dots confirmed — this is a version, as long as it's
+            // the whole value
+            if (valid_symbols[VERSION_DIGITS] && is_rest_a_whole_version(lexer)) {
               lexer->result_symbol = VERSION_DIGITS;
               return true;
             }
+            return false;
           }
           // One dot only — this is a decimal number (45.70)
           // mark_end to include the .digits we just consumed
@@ -655,17 +728,13 @@ bool tree_sitter_lmd_external_scanner_scan(
     }
   }
 
-  if ((valid_symbols[INTERPOLATION_DOLLAR] || valid_symbols[VARIABLE_DOLLAR]) &&
-      lexer->lookahead == '$') {
+  // A `$` without a name after it, such as `$?` or `${HOME}`, is only
+  // a dollar, and left for the grammar to read as text.
+  if (valid_symbols[VARIABLE_DOLLAR] && lexer->lookahead == '$') {
     lexer->advance(lexer, false);
     lexer->mark_end(lexer);
 
-    if (valid_symbols[INTERPOLATION_DOLLAR] && lexer->lookahead == '{') {
-      lexer->result_symbol = INTERPOLATION_DOLLAR;
-      return true;
-    }
-
-    if (valid_symbols[VARIABLE_DOLLAR] && is_segment_start(lexer->lookahead)) {
+    if (is_segment_start(lexer->lookahead)) {
       lexer->result_symbol = VARIABLE_DOLLAR;
       return true;
     }
@@ -683,24 +752,31 @@ bool tree_sitter_lmd_external_scanner_scan(
     return false;
   }
 
+  // A closing >> or || has to be alone on its line. Anywhere else it's part of
+  // the text, like `cat >> file` or `|| echo 'no'`.
   if (valid_symbols[FOLD_CLOSE] && lexer->lookahead == '>') {
+    if (column_before_skip != 0) return false;
     lexer->advance(lexer, false);
     if (lexer->lookahead == '>') {
       lexer->advance(lexer, false);
       lexer->mark_end(lexer);
       lexer->result_symbol = FOLD_CLOSE;
-      return true;
+      return is_rest_of_line_empty(lexer);
     }
     return false;
   }
 
+  // Both ends of a preserve are the same token. A fold can only be opened
+  // where a value starts, so that's how to tell this is the opening one.
   if (valid_symbols[PRESERVE_DELIMITER] && lexer->lookahead == '|') {
+    bool is_opening = valid_symbols[FOLD_OPEN];
+    if (!is_opening && column_before_skip != 0) return false;
     lexer->advance(lexer, false);
     if (lexer->lookahead == '|') {
       lexer->advance(lexer, false);
       lexer->mark_end(lexer);
       lexer->result_symbol = PRESERVE_DELIMITER;
-      return true;
+      return is_opening || is_rest_of_line_empty(lexer);
     }
     return false;
   }

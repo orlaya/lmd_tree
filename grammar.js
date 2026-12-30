@@ -9,7 +9,7 @@ export default grammar({
       $.fold_close,
       $.preserve_delimiter,
       $.variable_dollar,
-      $.interpolation_dollar,
+      $.string_content,
       $.variable_qualifier,
       $.variable_segment,
       $.variable_dot,
@@ -68,7 +68,6 @@ export default grammar({
             $.import_statement,
             $.scope_block,
             $.scope_entry,
-            $.scope_return,
             $.assignment,
             $.list_item,
             $.done_item,
@@ -87,12 +86,16 @@ export default grammar({
             '[',
             $.identifier,
             ']',
-            optional(seq('aka', '[', $.identifier, ']')),
+            optional($.section_aka),
          ),
 
-      // OUTPUT::{ ... }
+      // `aka [sv]` gets its own node so its brackets don't pair with the section's
+      section_aka: $ => seq('aka', '[', $.identifier, ']'),
+
+      // OUTPUT::{ ... }, or ::OUTPUT::{ ... } to nest it in the scope it's in
       scope_block: $ =>
          seq(
+            optional('::'),
             field('name', $.identifier),
             '::',
             '{',
@@ -100,11 +103,9 @@ export default grammar({
             '}',
          ),
 
-      // server:: (entering nested scope)
-      scope_entry: $ => seq(field('name', $.identifier), '::'),
-
-      // :: (back to section root)
-      scope_return: $ => '::',
+      // server::, or ::server:: to nest it in the scope it's in. A `::`
+      // without a name is refused, it doesn't go back to the root.
+      scope_entry: $ => seq(optional('::'), field('name', $.identifier), '::'),
 
       //
       //
@@ -130,8 +131,25 @@ export default grammar({
          prec.right(
             seq(
                '{',
-               repeat(choice($.identifier, ',', /\r?\n/)),
+               repeat(
+                  choice($._imported_name, $.imported_rename, ',', /\r?\n/),
+               ),
                optional('}'),
+            ),
+         ),
+
+      // `as` is only a keyword after a name, so it's a name everywhere else.
+      _imported_name: $ => choice($.identifier, alias('as', $.identifier)),
+
+      // `{ Catalogues as LmyCatalogues }`. Commas are optional, so it could
+      // also be three names, the precedence is what makes it one.
+      imported_rename: $ =>
+         prec.right(
+            1,
+            seq(
+               field('name', $._imported_name),
+               'as',
+               optional(field('rename', $._imported_name)),
             ),
          ),
 
@@ -184,7 +202,6 @@ export default grammar({
                   $.strong_emphasis_multiline,
                   $.emphasis_multiline,
                   $.inline_code,
-                  $.interpolated_variable,
                   $.variable,
                   /([^$*\/`\n\r]|:\/+)+/,
                   seq('/', optional($._last_token_punctuation)),
@@ -221,7 +238,6 @@ export default grammar({
                   $.strong_emphasis_multiline,
                   $.emphasis_multiline,
                   $.inline_code,
-                  $.interpolated_variable,
                   $.variable,
                   /([^$*\/`\n\r~#]|:\/+)+/,
                   seq('/', optional($._last_token_punctuation)),
@@ -252,7 +268,6 @@ export default grammar({
                   $.strong_emphasis,
                   $.emphasis,
                   $.inline_code,
-                  $.interpolated_variable,
                   $.variable,
                   /([^$*\/`\n\r]|:\/+)+/,
                   seq('/', optional($._last_token_punctuation)),
@@ -317,18 +332,32 @@ export default grammar({
             $.array_raw_value,
          ),
 
-      // Excludes , [ ] from text regex — array delimiters.
+      // Excludes , [ ] from text regex — array delimiters. Like raw_value,
+      // the first piece can't start with a space or quote, so a `"` starting
+      // an item after `, ` is a string.
       array_raw_value: $ =>
          prec(
             -1,
             seq(
                optional($._last_token_whitespace),
-               repeat1(
+               choice(
+                  $.strong_emphasis,
+                  $.emphasis,
+                  $.inline_code,
+                  $.variable,
+                  /([^ \t",$*\/~`\n\r\[\]]|:\/+)+/,
+                  seq('/', optional($._last_token_punctuation)),
+                  '$',
+                  $.emphasis_open,
+                  '*',
+                  '~',
+                  '`',
+               ),
+               repeat(
                   choice(
                      $.strong_emphasis,
                      $.emphasis,
                      $.inline_code,
-                     $.interpolated_variable,
                      $.variable,
                      /([^,$*\/~`\n\r\[\]]|:\/+)+/,
                      seq('/', optional($._last_token_punctuation)),
@@ -343,9 +372,6 @@ export default grammar({
          ),
 
       variable: $ => seq($.variable_dollar, $._variable_path),
-
-      interpolated_variable: $ =>
-         seq($.interpolation_dollar, '{', $._variable_path, '}'),
 
       _variable_path: $ =>
          seq(
@@ -366,7 +392,6 @@ export default grammar({
                   $.strong_emphasis,
                   $.emphasis,
                   $.inline_code,
-                  $.interpolated_variable,
                   $.variable,
                   /([^ \t"$*\/~`\n\r\[]|:\/+)+/,
                   seq('/', optional($._last_token_punctuation)),
@@ -381,7 +406,6 @@ export default grammar({
                      $.strong_emphasis,
                      $.emphasis,
                      $.inline_code,
-                     $.interpolated_variable,
                      $.variable,
                      /([^$*\/`\n\r~#]|:\/+)+/,
                      seq('/', optional($._last_token_punctuation)),
@@ -426,7 +450,6 @@ export default grammar({
          repeat1(
             choice(
                $.inline_code,
-               $.interpolated_variable,
                $.variable,
                /([^$*\/`\n\r]|:\/+)+/,
                seq('/', optional($._last_token_punctuation)),
@@ -465,7 +488,6 @@ export default grammar({
          repeat1(
             choice(
                $.inline_code,
-               $.interpolated_variable,
                $.variable,
                /([^$*\/`\n\r]|:\/+)+/,
                seq('/', optional($._last_token_punctuation)),
@@ -478,14 +500,10 @@ export default grammar({
       // `inline code`
       inline_code: $ => token(prec(2, seq('`', /[^`\n\r]+/, '`'))),
 
-      // "quoted string"
-      // Bare $ stays literal inside quotes — only ${...} becomes a variable node.
-      string: $ =>
-         seq(
-            '"',
-            repeat(choice($.interpolated_variable, /[^"$\n\r]+/, '$')),
-            '"',
-         ),
+      // "quoted string", only where it starts a value, list item or array
+      // item. Nothing in it is a variable, `${...}` included. The scanner
+      // works out which quote ends it, the same way the parser's lexer does.
+      string: $ => seq('"', optional($.string_content), '"'),
 
       // true / false
       boolean: $ => choice('true', 'false'),

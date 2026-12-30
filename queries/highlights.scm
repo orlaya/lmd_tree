@@ -23,26 +23,28 @@
   (identifier) @title
   "]" @punctuation.bracket)
 
+(section_aka
+  "[" @punctuation.bracket
+  (identifier) @title
+  "]" @punctuation.bracket)
+
 
 ;
 ;
 ;  Scope operators
 ; ————————————————————————
 
-; OUTPUT::{ ... }
+; OUTPUT::{ ... }, or ::OUTPUT::{ ... }
 (scope_block
   name: (identifier) @label
-  "::" @operator
   "{" @punctuation.bracket
   "}" @punctuation.bracket)
+(scope_block "::" @operator)
 
-; server:: (entering a scope)
+; server:: (entering a scope), or ::server::
 (scope_entry
-  name: (identifier) @label
-  "::" @operator)
-
-; :: (returning to root)
-(scope_return) @operator
+  name: (identifier) @label)
+(scope_entry "::" @operator)
 
 "}" @punctuation.bracket
 
@@ -80,6 +82,7 @@
 (verify_statement "}" @punctuation.bracket)
 (verify_statement "," @punctuation.delimiter)
 (verify_statement (identifier) @title)
+(verify_statement (imported_rename (identifier) @title))
 
 ; import vite::{defineConfig}
 (import_statement "::" @operator)
@@ -87,6 +90,10 @@
 (import_statement "}" @punctuation.bracket)
 (import_statement "," @punctuation.delimiter)
 (import_statement (identifier) @variable)
+(import_statement (imported_rename (identifier) @variable))
+
+; `as` is only ever a keyword between the braces, anywhere else it's a name.
+(imported_rename "as" @keyword)
 
 
 ;
@@ -133,14 +140,11 @@
 ; Variables
 ; ————————————————————————
 (variable_dollar) @punctuation
-(interpolation_dollar) @punctuation
 ; (variable_dollar) @punctuation.special
 (variable_qualifier) @label
 ; (variable_qualifier) @property
 (variable_dot) @punctuation.delimiter
 (variable_segment) @variable
-(interpolated_variable "{" @punctuation.bracket)
-(interpolated_variable "}" @punctuation.bracket)
 
 
 ;
@@ -189,6 +193,7 @@
 ; Values
 ; ————————————————————————
 (string) @string
+(string "\"" @punctuation)
 (boolean) @boolean
 (number) @number
 "*" @punctuation.delimiter

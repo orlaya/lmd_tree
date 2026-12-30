@@ -63,10 +63,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "strong_emphasis",
           "named": true
         },
@@ -222,10 +218,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "variable",
           "named": true
         }
@@ -246,10 +238,6 @@
         },
         {
           "type": "inline_code",
-          "named": true
-        },
-        {
-          "type": "interpolated_variable",
           "named": true
         },
         {
@@ -307,10 +295,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "strong_emphasis_multiline",
           "named": true
         },
@@ -361,10 +345,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "strong_emphasis",
           "named": true
         },
@@ -388,10 +368,40 @@
           "named": true
         },
         {
+          "type": "imported_rename",
+          "named": true
+        },
+        {
           "type": "path",
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "imported_rename",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "rename": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -444,33 +454,6 @@
         },
         {
           "type": "version",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "interpolated_variable",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "interpolation_dollar",
-          "named": true
-        },
-        {
-          "type": "variable_dot",
-          "named": true
-        },
-        {
-          "type": "variable_qualifier",
-          "named": true
-        },
-        {
-          "type": "variable_segment",
           "named": true
         }
       ]
@@ -645,10 +628,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "strong_emphasis_multiline",
           "named": true
         },
@@ -677,10 +656,6 @@
         },
         {
           "type": "inline_code",
-          "named": true
-        },
-        {
-          "type": "interpolated_variable",
           "named": true
         },
         {
@@ -742,10 +717,6 @@
           "named": true
         },
         {
-          "type": "scope_return",
-          "named": true
-        },
-        {
           "type": "section",
           "named": true
         },
@@ -777,16 +748,30 @@
     }
   },
   {
-    "type": "scope_return",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "section",
     "named": true,
     "fields": {},
     "children": {
       "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "section_aka",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "section_aka",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
       "required": true,
       "types": [
         {
@@ -834,10 +819,6 @@
           "named": true
         },
         {
-          "type": "scope_return",
-          "named": true
-        },
-        {
           "type": "section",
           "named": true
         },
@@ -857,11 +838,11 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": true,
+      "multiple": false,
       "required": false,
       "types": [
         {
-          "type": "interpolated_variable",
+          "type": "string_content",
           "named": true
         }
       ]
@@ -961,10 +942,6 @@
           "named": true
         },
         {
-          "type": "interpolated_variable",
-          "named": true
-        },
-        {
           "type": "list_item",
           "named": true
         },
@@ -1016,6 +993,10 @@
       "types": [
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "imported_rename",
           "named": true
         },
         {
@@ -1109,6 +1090,10 @@
     "named": false
   },
   {
+    "type": "as",
+    "named": false
+  },
+  {
     "type": "done_marker",
     "named": true
   },
@@ -1173,10 +1158,6 @@
     "named": true
   },
   {
-    "type": "interpolation_dollar",
-    "named": true
-  },
-  {
     "type": "key",
     "named": true
   },
@@ -1206,6 +1187,10 @@
   },
   {
     "type": "preserve_delimiter",
+    "named": true
+  },
+  {
+    "type": "string_content",
     "named": true
   },
   {
